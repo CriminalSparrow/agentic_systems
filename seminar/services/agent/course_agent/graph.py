@@ -18,8 +18,8 @@ from mcp.client.streamable_http import streamablehttp_client
 from mcp.shared.exceptions import McpError
 
 
-from observability import TimedEvents
-from course_skills import (PERIOD_TOOL, SKILL_NAMES, SkillHooks, SkillResult,
+from .observability import TimedEvents
+from .course_skills import (PERIOD_TOOL, SKILL_NAMES, SkillHooks, SkillResult,
                            display_result, fixture_question, fixture_slots, fixture_summary, log_hook)
 
 
