@@ -9,7 +9,9 @@ import httpx
 
 
 class TimedEvents(list):
+    """Журнал событий одного запуска с временными метками для трассировки."""
     def append(self, event):
+        """Добавляет событие с временем в наносекундах, сохраняя явно заданную метку."""
         super().append({"time_ns": time_ns(), **event})
 
 
@@ -25,6 +27,7 @@ def span(trace_id, name, start, end, attributes, parent=None):
 
 
 def trace_payload(run, mode, started_ns):
+    """Собирает дерево наблюдений OTLP для Langfuse и связывает трассы реплик общим session_id."""
     trace_id = run["run_id"]
     root = span(trace_id, "agent.run", started_ns, time_ns(), {
         "langfuse.trace.name": f"agent.run · {mode} · {run['status']}",
@@ -64,6 +67,7 @@ def trace_payload(run, mode, started_ns):
 
 
 async def export_run(run, *, mode, started_ns):
+    """Отправляет наблюдения в Langfuse и возвращает статус экспорта и ссылку на трассу."""
     host = os.getenv("LANGFUSE_HOST")
     public, secret = os.getenv("LANGFUSE_PUBLIC_KEY"), os.getenv("LANGFUSE_SECRET_KEY")
     if not all((host, public, secret)):

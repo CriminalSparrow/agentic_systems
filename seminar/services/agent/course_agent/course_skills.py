@@ -1,13 +1,11 @@
 """Два навыка семинара. Инструкции получает модель, хуки исполняет приложение."""
 import re
-from pathlib import Path
 from typing import Literal, get_args
 
 from pydantic import BaseModel
 
 SkillName = Literal["digest", "trends"]
 SKILL_NAMES = frozenset(get_args(SkillName))
-SKILL_DIR = Path(__file__).with_name("skills")
 PERIOD_TOOL = "search_news_period"
 FIXTURE_PREFIX = re.compile(r"дайджест\w*|подборк\w*|тренд\w*|тенденци\w*", re.I)
 PERIOD = re.compile(r"(?<![\w-])(-?\d+)\s*(день|дня|дней|дни|сутки|суток|недел[яиюь]|месяц(?:а|ев)?)\b", re.I)
@@ -17,21 +15,10 @@ CITATION = re.compile(r"\[(N\d{3})\]")
 
 
 class SkillResult(BaseModel):
+    """Контракт клиента MCP. Граф проверяет имя навыка, согласованные параметры и полученную инструкцию."""
     skill: SkillName
     slots: dict[str, str | int]
     instructions: str
-
-
-def skill_description(name):
-    header = (SKILL_DIR / name / "SKILL.md").read_text(encoding="utf-8").split("---", 2)[1]
-    return next(line.removeprefix("description: ").strip() for line in header.splitlines()
-                if line.startswith("description: "))
-
-
-def activate_skill(name, topic, days):
-    """FastMCP уже проверил аргументы по схеме инструмента."""
-    instructions = (SKILL_DIR / name / "SKILL.md").read_text(encoding="utf-8")
-    return SkillResult(skill=name, slots={"topic": topic.strip(), "days": days}, instructions=instructions)
 
 
 def fixture_slots(prompt, previous):
@@ -79,6 +66,7 @@ def fixture_question(skill, slots):
 
 
 def check_citations(answer, evidence_ids, *, min_sources=1):
+    """Сверяет ссылки вида [N001] с прочитанными карточками. Возвращает причину отказа или None."""
     cited = set(CITATION.findall(answer))
     unknown = cited.difference(evidence_ids)
     if unknown:
@@ -90,6 +78,7 @@ def check_citations(answer, evidence_ids, *, min_sources=1):
 class SkillHooks:
     """Три точки расширения цикла. Базовые права и JSON Schema проверяются отдельно."""
     def before_tool(self, name, args, slots):
+        """Разрешает поиск по теме и периоду из параметров навыка. Возвращает причину отказа при расхождении."""
         if name != PERIOD_TOOL:
             return "Для этого навыка разрешён поиск по периоду."
         same_topic = args["topic"].strip().casefold() == slots["topic"].strip().casefold()
@@ -97,9 +86,11 @@ class SkillHooks:
             return "Тема или период вызова расходятся с запросом пользователя."
 
     def after_tool(self, data):
+        """Сохраняет выдачу поиска и ID карточек в состоянии графа для последующей проверки ответа."""
         return {"period_result": data, "evidence_ids": [item["id"] for item in data["items"]]}
 
     def before_answer(self, skill, answer, state):
+        """Проверяет, что поиск выполнен и ответ ссылается на нужное число карточек из его выдачи."""
         if "period_result" not in state:
             return "Сначала нужно получить выдачу по теме и периоду."
         ids = set(state["evidence_ids"])
@@ -108,6 +99,7 @@ class SkillHooks:
 
 
 def log_hook(trace, stage, decision, reason, **details):
+    """Добавляет в трассу этап проверки, решение, причину и сведения о связанном вызове."""
     trace.append({"event": "hook", "stage": stage, "decision": decision, "reason": reason, **details})
 
 
@@ -131,6 +123,7 @@ def fixture_summary(skill, rows):
 
 
 def display_result(answer, result):
+    """Дополняет ответ периодом поиска, охватом архива и URL процитированных карточек."""
     heading = (f'Период: {result["date_from"]} — {result["as_of"]}. В архиве датировано по URL '
                f'{result["archive_dated"]} из {result["archive_total"]} карточек. '
                f'По теме найдено: {result["total"]}, в выдаче: {len(result["items"])}.')

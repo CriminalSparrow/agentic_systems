@@ -2,42 +2,84 @@
 import os
 from contextlib import asynccontextmanager
 from datetime import date, timedelta
-from typing import Annotated
+from pathlib import Path
+from typing import Annotated, Literal
 
 import psycopg
 from mcp.server.fastmcp import FastMCP
+from mcp.server.transport_security import TransportSecuritySettings
 from psycopg.rows import dict_row
 from pydantic import BaseModel, Field
+from starlette.requests import Request
+from starlette.responses import JSONResponse
 
-from .course_skills import SkillResult, activate_skill, skill_description
+
+mcp = FastMCP(
+    "Учебный архив", stateless_http=True, json_response=True, streamable_http_path="/mcp",
+    transport_security=TransportSecuritySettings(
+        enable_dns_rebinding_protection=True,
+        allowed_hosts=["mcp:8001", "localhost:*", "127.0.0.1:*", "[::1]:*"],
+        allowed_origins=["http://localhost:*", "http://127.0.0.1:*", "http://[::1]:*"],
+    ),
+)
+SKILL_DIR = Path(__file__).with_name("skills")
 
 
-mcp = FastMCP("Учебный архив", stateless_http=True, json_response=True, streamable_http_path="/mcp")
+@mcp.custom_route("/health", methods=["GET"])
+async def health(request: Request):
+    """Подтверждает готовность HTTP-приложения MCP для проверки Docker Compose."""
+    return JSONResponse({"status": "ok"})
+
+
+class SkillResult(BaseModel):
+    """Ответ инструмента активации. Содержит имя навыка, его параметры и инструкции для следующего шага модели."""
+    skill: Literal["digest", "trends"]
+    slots: dict[str, str | int]
+    instructions: str
+
+
+def skill_description(name):
+    """Читает описание навыка из заголовка SKILL.md для каталога tools/list."""
+    header = (SKILL_DIR / name / "SKILL.md").read_text(encoding="utf-8").split("---", 2)[1]
+    return next(line.removeprefix("description: ").strip() for line in header.splitlines()
+                if line.startswith("description: "))
+
+
+def activate_skill(name, topic, days):
+    """Читает SKILL.md и возвращает модели инструкцию вместе с проверенными параметрами."""
+    instructions = (SKILL_DIR / name / "SKILL.md").read_text(encoding="utf-8")
+    return SkillResult(skill=name, slots={"topic": topic.strip(), "days": days}, instructions=instructions)
 
 
 class NewsHit(BaseModel):
+    """Краткая запись поисковой выдачи с ID, заголовком и ссылкой."""
     id: str
     title: str
     url: str
 
 
 class NewsCard(NewsHit):
+    """Полная карточка одной новости, включая краткое содержание."""
     summary: str
 
 
 class SearchResult(BaseModel):
+    """Список совпадений, который search_news возвращает MCP-клиенту."""
     items: list[NewsHit]
 
 
 class CardResult(BaseModel):
+    """Результат get_news. Пустое поле item означает, что ID отсутствует в архиве."""
     item: NewsCard | None
 
 
 class DatedCard(NewsCard):
+    """Карточка для анализа за период с датой, извлечённой из URL источника."""
     published_on: date = Field(description="Календарная дата в пути ссылки издателя.")
 
 
 class PeriodResult(BaseModel):
+    """Выдача за период с границами окна, размером архива и числом совпадений до ограничения."""
     topic: str
     days: int
     as_of: date
@@ -54,16 +96,19 @@ Days = Annotated[int, Field(ge=1, le=365, description="Число календа
 
 @mcp.tool(description=skill_description("digest"))
 def digest(topic: Topic, days: Days) -> SkillResult:
+    """Возвращает инструкцию личного дайджеста по указанной теме за выбранное число дней."""
     return activate_skill("digest", topic, days)
 
 
 @mcp.tool(description=skill_description("trends"))
 def trends(topic: Topic, days: Days = 7) -> SkillResult:
+    """Возвращает инструкцию для сопоставления публикаций по теме. Период по умолчанию — семь дней."""
     return activate_skill("trends", topic, days)
 
 
 @asynccontextmanager
 async def archive_db():
+    """Открывает соединение с PostgreSQL для чтения и ограничивает время выполнения SQL-запроса."""
     async with await psycopg.AsyncConnection.connect(os.environ["DATABASE_URL"], row_factory=dict_row,
                                                       connect_timeout=5) as db:
         await db.execute("SET TRANSACTION READ ONLY")
@@ -136,3 +181,6 @@ async def search_news_period(
         """, {"topic": topic, "aliases": aliases, "days": days})
         row = await cursor.fetchone()
     return PeriodResult(topic=topic, days=days, date_from=row["as_of"] - timedelta(days=days - 1), **row)
+
+
+app = mcp.streamable_http_app()

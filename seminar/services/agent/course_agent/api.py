@@ -1,20 +1,20 @@
-"""REST API запусков LangGraph и точка подключения MCP в одном процессе."""
+"""REST API запускает граф и подключает его к отдельному MCP-серверу по HTTP."""
 import os
 from collections import OrderedDict
-from contextlib import asynccontextmanager
 from time import time_ns
 from uuid import uuid4
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
 
 from .course_skills import SkillName
 from .graph import Mode, Scenario, archive_session, finish, run_agent
-from .mcp_server import mcp
 from .observability import export_run
 
 
 class RunRequest(BaseModel):
+    """Одна реплика для POST /runs. previous_run_id связывает ответ на уточнение с предыдущим запуском."""
     prompt: str = Field(min_length=1, max_length=4000)
     mode: Mode = "live"
     scenario: Scenario = "search"
@@ -23,26 +23,21 @@ class RunRequest(BaseModel):
     max_steps: int = Field(default=4, ge=0, le=8)
 
 
-mcp_app = mcp.streamable_http_app()
-
-
-@asynccontextmanager
-async def lifespan(app):
-    async with mcp.session_manager.run():
-        yield
-
-
-app = FastAPI(title="Учебный агент", lifespan=lifespan)
+MCP_URL = os.getenv("MCP_URL", "http://mcp:8001/mcp")
+PUBLIC_MCP_URL = os.getenv("PUBLIC_MCP_URL", "http://127.0.0.1:18766/mcp")
+app = FastAPI(title="Учебный агент")
 runs = OrderedDict()  # Последние 100 завершённых запусков текущего локального процесса.
 
 
 @app.get("/health")
 async def health():
+    """Возвращает состояние API и признак наличия ключа для live-режима."""
     return {"status": "ok", "live_configured": bool(os.getenv("OPENAI_API_KEY"))}
 
 
 @app.post("/runs")
 async def create_run(request: RunRequest):
+    """Запускает граф для новой реплики или продолжает уточнение, затем сохраняет результат и экспортирует трассу."""
     previous = None
     options = request.model_dump(exclude={"prompt", "previous_run_id"})
     if request.previous_run_id:
@@ -55,7 +50,7 @@ async def create_run(request: RunRequest):
                    "dialogue": previous["dialogue"]}
     started_ns = time_ns()
     try:
-        async with archive_session("http://127.0.0.1:8000/mcp") as client:
+        async with archive_session(MCP_URL) as client:
             result = await run_agent(client, request.prompt, **options)
     except Exception as exc:
         failed = finish("tool_error", "Ошибка подключения к MCP-серверу.",
@@ -75,9 +70,15 @@ async def create_run(request: RunRequest):
 
 @app.get("/runs/{run_id}")
 async def get_run(run_id: str):
+    """Возвращает результат и полную трассу из памяти API. Для неизвестного run_id возвращает HTTP 404."""
     if run_id not in runs:
         raise HTTPException(404, "Запуск отсутствует в локальной истории.")
     return runs[run_id]
 
 
-app.mount("/", mcp_app)
+@app.api_route("/mcp", methods=["GET", "POST", "DELETE"], include_in_schema=False)
+async def legacy_mcp(request: Request):
+    """Перенаправляет прежний адрес MCP на сервер архива с сохранением метода и тела."""
+    inside = request.url.hostname == "agent" or (request.client and request.client.host in {"127.0.0.1", "::1"})
+    url = MCP_URL if inside else PUBLIC_MCP_URL
+    return RedirectResponse(url, status_code=307)

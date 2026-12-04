@@ -15,12 +15,14 @@ WELCOME = ("Я работаю с архивом семинара. Наприме
 
 
 def save(path, state):
+    """Атомарно сохраняет привязку чата, ожидающий run_id, очередь ответов и позицию чтения Telegram."""
     temp = path.with_suffix(".tmp")
     temp.write_text(json.dumps(state, ensure_ascii=False))
     temp.replace(path)
 
 
 def allowed(message, owner, username):
+    """Проверяет отправителя личного сообщения по username при первом контакте, затем по числовому ID."""
     sender, chat = message.get("from", {}), message.get("chat", {})
     if sender.get("is_bot") or chat.get("type") != "private" or chat["id"] != sender.get("id"):
         return False
@@ -30,6 +32,7 @@ def allowed(message, owner, username):
 
 
 def reply(http, prompt, pending):
+    """Обрабатывает команду или передаёт реплику в n8n. Возвращает текст ответа и ID ожидающего уточнения."""
     if prompt.split(maxsplit=1)[0] in ("/start", "/reset"):
         return WELCOME, None
     if len(prompt) > 4000:
@@ -51,6 +54,7 @@ def reply(http, prompt, pending):
 
 
 def main():
+    """Читает обновления Telegram по одному, сохраняет состояние диалога и отправляет подготовленные ответы."""
     username = os.environ["TELEGRAM_ALLOWED_USERNAME"].strip().lstrip("@").casefold()
     token = os.environ["TELEGRAM_BOT_TOKEN"].strip()
     if not username or not token:

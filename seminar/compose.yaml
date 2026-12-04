@@ -49,10 +49,26 @@ services:
       timeout: 3s
       retries: 30
 
+  mcp:
+    build: ./services/mcp
+    environment:
+      DATABASE_URL: postgresql://archive_reader:local-reader@postgres:5432/seminar
+    ports:
+      - "127.0.0.1:${COURSE_MCP_PORT:-18766}:8001"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8001/health', timeout=3)"]
+      interval: 5s
+      timeout: 4s
+      retries: 20
+
   agent:
     build: ./services/agent
     environment:
-      DATABASE_URL: postgresql://archive_reader:local-reader@postgres:5432/seminar
+      MCP_URL: http://mcp:8001/mcp
+      PUBLIC_MCP_URL: http://127.0.0.1:${COURSE_MCP_PORT:-18766}/mcp
       OPENAI_BASE_URL: ${OPENAI_BASE_URL:-https://api.openai.com/v1}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       OPENAI_MODEL: ${OPENAI_MODEL:-}
@@ -65,7 +81,7 @@ services:
     ports:
       - "127.0.0.1:${COURSE_API_PORT:-18765}:8000"
     depends_on:
-      postgres:
+      mcp:
         condition: service_healthy
       langfuse:
         condition: service_healthy

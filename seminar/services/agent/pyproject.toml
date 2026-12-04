@@ -13,12 +13,8 @@ dependencies = [
     "pydantic==2.12.5",
     "httpx==0.28.1",
     "jsonschema==4.25.1",
-    "psycopg[binary]==3.3.2",
     "uvicorn==0.40.0",
 ]
 
 [project.optional-dependencies]
 notebook = ["ipykernel==6.30.1", "nbclient==0.10.2", "jupyterlab>=4,<5"]
-
-[tool.setuptools.package-data]
-course_agent = ["skills/*/SKILL.md"]

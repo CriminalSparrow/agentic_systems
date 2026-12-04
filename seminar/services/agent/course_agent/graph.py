@@ -51,6 +51,7 @@ ASK_USER = {"name": "ask_user", "description": "Задать пользоват�
 
 @asynccontextmanager
 async def archive_session(url):
+    """Открывает MCP-сессию по HTTP, выполняет initialize и закрывает соединение при выходе."""
     async with streamablehttp_client(url, timeout=timedelta(seconds=15)) as (read, write, _):
         async with ClientSession(read, write, read_timeout_seconds=timedelta(seconds=15)) as client:
             await client.initialize()
@@ -58,6 +59,7 @@ async def archive_session(url):
 
 
 class State(TypedDict):
+    """Состояние одного запуска LangGraph. Модель видит messages, граф также хранит бюджет, трассу и источники."""
     messages: list[dict]
     trace: list[dict]
     steps: int
@@ -70,14 +72,17 @@ class State(TypedDict):
 
 
 def route_after_model(state):
+    """Направляет предложенные вызовы в узел tools. При конечном статусе ведёт к END."""
     return "tools" if state["status"] == "running" else "end"
 
 
 def route_after_tools(state):
+    """Возвращает результат инструмента модели или завершает граф после уточнения, отказа либо ошибки."""
     return "model" if state["status"] == "running" else "end"
 
 
 def build_graph(model_node, tools_node):
+    """Собирает исполняемый цикл model → tools → model с условными переходами в END."""
     graph = StateGraph(State)
     graph.add_node("model", model_node)
     graph.add_node("tools", tools_node)
@@ -88,10 +93,12 @@ def build_graph(model_node, tools_node):
 
 
 def finish(status, answer, trace):
+    """Формирует итог шага с ответом, конечным статусом и событием stop в трассе."""
     return {"status": status, "answer": answer, "trace": [*trace, {"event": "stop", "status": status, "time_ns": time_ns()}]}
 
 
 def fixture_call(name, args, index):
+    """Строит сообщение assistant с одним tool_call для воспроизводимого сценария без LLM."""
     call = {"id": f"call_{index}", "type": "function",
             "function": {"name": name, "arguments": json.dumps(args, ensure_ascii=False)}}
     return {"role": "assistant", "content": None, "tool_calls": [call]}
@@ -119,6 +126,7 @@ class ModelConfigurationError(ValueError):
 
 
 async def choose_model(http, url):
+    """Выбирает модель по OPENAI_MODEL, известному адресу провайдера или каталогу /models."""
     override = os.getenv("OPENAI_MODEL", "").strip()
     if override:
         return override
@@ -147,6 +155,7 @@ async def choose_model(http, url):
 
 
 def retry_after_seconds(value):
+    """Переводит Retry-After из секунд или HTTP-даты в задержку. Возвращает None при ошибке разбора."""
     if not value:
         return None
     try:
@@ -196,6 +205,7 @@ async def post_completion(http, url, payload, telemetry):
 
 
 async def live_reply(messages, schemas, *, require_action=False, telemetry=None):
+    """Отправляет сообщения и схемы инструментов в Chat Completions и возвращает решение модели."""
     key = os.getenv("OPENAI_API_KEY", "").strip()
     if not key:
         raise ModelConfigurationError("Для live-режима укажите OPENAI_API_KEY в .env.")
@@ -221,6 +231,7 @@ async def live_reply(messages, schemas, *, require_action=False, telemetry=None)
 
 
 async def call_with_retry(client, name, args, trace, call_id, simulate, *, kind="tool"):
+    """Вызывает MCP-инструмент и записывает попытки под одним call_id. При временной ошибке допускает один повтор."""
     for attempt in (1, 2):
         event = {"tool": name, "call_id": call_id, "attempt": attempt}
         trace.append({"event": f"{kind}_attempt", **event})
@@ -270,6 +281,7 @@ async def run_agent(client, prompt, *, mode: Mode = "live", scenario: Scenario =
     period_tools = {k: v for k, v in archive.items() if k == PERIOD_TOOL}
 
     async def model_node(state):
+        """Получает решение модели или fixture, записывает предложенные вызовы и определяет, можно ли продолжить цикл."""
         active = state.get("skill")
         schemas = period_tools if active else base_tools
         round_index = 1 + sum(e["event"] == "model_call" for e in state["trace"])
@@ -362,6 +374,7 @@ async def run_agent(client, prompt, *, mode: Mode = "live", scenario: Scenario =
             generation["end_ns"] = time_ns()
 
     async def tools_node(state):
+        """Проверяет аргументы, обрабатывает ask_user локально и передаёт разрешённые вызовы на MCP-сервер."""
         trace, messages = TimedEvents(state["trace"]), list(state["messages"])
         observed = {}
         active = state.get("skill")

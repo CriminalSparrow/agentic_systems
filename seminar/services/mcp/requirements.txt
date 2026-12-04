@@ -1,0 +1,4 @@
+mcp==1.26.0
+pydantic==2.12.5
+psycopg[binary]==3.3.2
+uvicorn==0.40.0
