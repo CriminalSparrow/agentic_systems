@@ -41,7 +41,8 @@ def trace_payload(run, mode, started_ns):
         kind = {"hook": "guardrail", "skill_attempt": "tool", "tool_attempt": "tool"}.get(name, "event")
         # Тексты диалога, reasoning и HTTP-заголовки остаются за границей экспорта.
         fields = {f"langfuse.observation.metadata.{key}": event[key]
-                  for key in ("round", "stage", "decision", "attempt", "tool", "skill", "call_id", "status")
+                  for key in ("round", "stage", "decision", "attempt", "tool", "skill", "call_id", "status",
+                              "http_status", "provider_code", "model_retries")
                   if key in event}
         label = event.get("stage") or event.get("tool") or event.get("skill") or event.get("status")
         if name == "model_call":
