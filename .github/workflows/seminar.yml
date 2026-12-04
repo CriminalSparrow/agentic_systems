@@ -16,10 +16,14 @@ jobs:
         run: |
           cp .env.example .env
           docker compose up -d --build --wait --wait-timeout 420
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
       - name: Execute every notebook cell without a provider key
         run: |
-          docker compose cp seminar.ipynb agent:/app/seminar.ipynb
-          docker compose exec -T -e COURSE_API_URL=http://127.0.0.1:8000 agent python - <<'PY'
+          python -m pip install './services/agent[notebook]'
+          cd notebooks
+          python - <<'PY'
           import nbformat
           from nbclient import NotebookClient
 

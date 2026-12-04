@@ -41,8 +41,8 @@ services:
       POSTGRES_PASSWORD: local-seminar
     volumes:
       - archive:/var/lib/postgresql/data
-      - ./data/init.sql:/docker-entrypoint-initdb.d/01-news.sql:ro
-      - ./data/news.csv:/seed/news.csv:ro
+      - ./services/postgres/init.sql:/docker-entrypoint-initdb.d/01-news.sql:ro
+      - ./services/postgres/news.csv:/seed/news.csv:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U seminar -d seminar"]
       interval: 3s
@@ -50,7 +50,7 @@ services:
       retries: 30
 
   agent:
-    build: .
+    build: ./services/agent
     environment:
       DATABASE_URL: postgresql://archive_reader:local-reader@postgres:5432/seminar
       OPENAI_BASE_URL: ${OPENAI_BASE_URL:-https://api.openai.com/v1}
@@ -88,21 +88,19 @@ services:
       N8N_SECURE_COOKIE: "false"
     volumes:
       - workflows:/home/node/.n8n
-      - ./workflows:/course/workflows:ro
+      - ./services/n8n/workflows:/course/workflows:ro
     depends_on:
       agent:
         condition: service_healthy
 
   telegram:
     profiles: ["telegram"]
-    build: .
-    command: ["python", "-u", "/app/telegram_bot.py"]
+    build: ./services/telegram
     restart: unless-stopped
     environment:
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
       TELEGRAM_ALLOWED_USERNAME: ${TELEGRAM_ALLOWED_USERNAME:-}
     volumes:
-      - ./telegram_bot.py:/app/telegram_bot.py:ro
       - telegram_dialogue:/state
     depends_on:
       - n8n
