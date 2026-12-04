@@ -6,7 +6,7 @@ from pydantic import BaseModel
 
 SkillName = Literal["digest", "trends"]
 SKILL_NAMES = frozenset(get_args(SkillName))
-PERIOD_TOOL = "search_news_period"
+SEARCH_TOOL = "search_news"
 FIXTURE_PREFIX = re.compile(r"дайджест\w*|подборк\w*|тренд\w*|тенденци\w*", re.I)
 PERIOD = re.compile(r"(?<![\w-])(-?\d+)\s*(день|дня|дней|дни|сутки|суток|недел[яиюь]|месяц(?:а|ев)?)\b", re.I)
 WORD_DAYS = {"день": 1, "два": 2, "две": 2, "три": 3, "четыре": 4, "пять": 5,
@@ -79,10 +79,10 @@ class SkillHooks:
     """Три точки расширения цикла. Базовые права и JSON Schema проверяются отдельно."""
     def before_tool(self, name, args, slots):
         """Разрешает поиск по теме и периоду из параметров навыка. Возвращает причину отказа при расхождении."""
-        if name != PERIOD_TOOL:
+        if name != SEARCH_TOOL:
             return "Для этого навыка разрешён поиск по периоду."
-        same_topic = args["topic"].strip().casefold() == slots["topic"].strip().casefold()
-        if not same_topic or args["days"] != slots["days"]:
+        same_topic = args["query"].strip().casefold() == slots["topic"].strip().casefold()
+        if not same_topic or args.get("days") != slots["days"]:
             return "Тема или период вызова расходятся с запросом пользователя."
 
     def after_tool(self, data):
