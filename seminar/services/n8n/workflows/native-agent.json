@@ -407,6 +407,12 @@
               "name": "status",
               "type": "string",
               "value": "completed"
+            },
+            {
+              "id": "378085bb-73ea-4106-935e-0d48765d78fd",
+              "name": "tools",
+              "type": "array",
+              "value": "={{ $('Выбрать действие').first(0,0).json.intermediateSteps.map(s => ({name:s.action.tool})).concat($('Составить обзор').first(0,0).json.intermediateSteps.map(s => ({name:s.action.tool,output:JSON.parse(s.observation)[0].archive}))) }}"
             }
           ]
         },
@@ -467,6 +473,12 @@
               "name": "status",
               "type": "string",
               "value": "={{ $json.intermediateSteps.some(s => s.action.tool === 'ask_user') ? 'needs_input' : 'reply' }}"
+            },
+            {
+              "id": "06cc4e42-9504-4647-b50f-22d761ef1e16",
+              "name": "tools",
+              "type": "array",
+              "value": "={{ $json.intermediateSteps.map(s => ({name:s.action.tool})) }}"
             }
           ]
         },
@@ -497,6 +509,12 @@
               "name": "status",
               "type": "string",
               "value": "={{ $json.status }}"
+            },
+            {
+              "id": "a7a0837e-513e-42cc-85a8-4f4d15cf5807",
+              "name": "tools",
+              "type": "array",
+              "value": "={{ $json.tools || [] }}"
             }
           ]
         },
@@ -544,7 +562,7 @@
         "genericAuthType": "httpBasicAuth",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ (() => {\n const id = 'n8n-news-' + $execution.id;\n const timestamp = $now.toISO();\n const steps = ($('Выбрать действие').all()[0]?.json.intermediateSteps || []).concat($('Составить обзор').isExecuted ? ($('Составить обзор').all()[0]?.json.intermediateSteps || []) : []);\n const trace = {id, name:'n8n · новостной агент', sessionId:$('Чат архива').first().json.sessionId, metadata:{executionId:$execution.id, status:$('Результат хода').first().json.status} };\n const batch = [{id:id+'-root', type:'trace-create', timestamp, body:trace}];\n for (const [i, step] of steps.entries()) {\n   const body = {id:id+'-tool-'+i, traceId:id, name:step.action.tool, startTime:timestamp, metadata:{order:i+1} };\n   if (step.action.tool === 'search_news_period') body.output = JSON.parse(step.observation)[0].archive;\n   batch.push({id:id+'-event-'+i, type:'event-create', timestamp, body});\n }\n return {batch};\n})() }}",
+        "jsonBody": "={{ (() => {\n const id = 'n8n-news-' + $execution.id;\n const timestamp = $now.toISO();\n const steps = $('Результат хода').first().json.tools;\n const trace = {id, name:'n8n · новостной агент', sessionId:$('Чат архива').first().json.sessionId, metadata:{executionId:$execution.id, status:$('Результат хода').first().json.status} };\n const batch = [{id:id+'-root', type:'trace-create', timestamp, body:trace}];\n for (const [i, step] of steps.entries()) {\n   const body = {id:id+'-tool-'+i, traceId:id, name:step.name, startTime:timestamp, metadata:{order:i+1} };\n   if (step.output) body.output = step.output;\n   batch.push({id:id+'-event-'+i, type:'event-create', timestamp, body});\n }\n return {batch};\n})() }}",
         "options": {
           "timeout": 5000
         }
@@ -1138,5 +1156,5 @@
   "settings": {
     "executionOrder": "v1"
   },
-  "versionId": "9f2befac-1d3c-561b-9b80-ba2a7facb20f"
+  "versionId": "17254397-7f1e-4824-bfe6-27dd815776fd"
 }
