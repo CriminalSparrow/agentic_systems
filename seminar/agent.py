@@ -3,7 +3,9 @@ import asyncio
 import json
 import os
 from contextlib import asynccontextmanager
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
+from email.utils import parsedate_to_datetime
+from math import ceil
 from time import time_ns
 from typing import Literal, NotRequired, TypedDict
 from uuid import uuid4
@@ -144,6 +146,55 @@ async def choose_model(http, url):
     raise ModelConfigurationError("Каталог не определяет однозначную модель с tools. Укажите её ID в OPENAI_MODEL.")
 
 
+def retry_after_seconds(value):
+    if not value:
+        return None
+    try:
+        return max(0, int(value))
+    except ValueError:
+        try:
+            until = parsedate_to_datetime(value)
+            return max(0, ceil((until - datetime.now(timezone.utc)).total_seconds()))
+        except (ValueError, TypeError, OverflowError):
+            return None
+
+
+async def post_completion(http, url, payload, telemetry):
+    """Повторяем только отклонённый запрос модели, до исполнения предложенных действий."""
+    for attempt in range(3):
+        response = await http.post(url + "/chat/completions", json=payload)
+        if response.status_code != 429:
+            response.raise_for_status()
+            if attempt and telemetry is not None:
+                telemetry.update(http_status=response.status_code, model_retries=attempt)
+            return response.json()
+        try:
+            error = response.json()["error"]
+            code = str(error.get("code", "") or error.get("type", ""))
+        except (ValueError, TypeError, KeyError, AttributeError):
+            code = ""
+        zai = response.request.url.host == "api.z.ai"
+        # Значения для диагностики берём только из известных кодов, без текста провайдера.
+        known = {"rate_limit_exceeded", "insufficient_quota", "billing_hard_limit_reached"}
+        numeric_code = zai and len(code) == 4 and code.isascii() and code.isdigit()
+        safe_code = code if numeric_code or code in known else "unknown"
+        wait = retry_after_seconds(response.headers.get("Retry-After"))
+        if telemetry is not None:
+            telemetry.update(http_status=429, provider_code=safe_code, model_retries=attempt)
+        quota_codes = {"1113", "1308", "1310", "1316", "1317", "1318", "1319", "1320", "1321"}
+        if (zai and code in quota_codes) or code in {"insufficient_quota", "billing_hard_limit_reached"}:
+            raise ModelConfigurationError("Провайдер LLM сообщил об исчерпании квоты или баланса (429). Проверьте лимит тарифа перед повтором.")
+        temporary = safe_code == "rate_limit_exceeded" or (zai and code in {"1302", "1305"})
+        if zai and safe_code != "unknown" and not temporary:
+            raise ModelConfigurationError(f"Z.ai ограничил доступ по тарифу или аккаунту (429, код {safe_code}). Проверьте статус подписки.")
+        delay = wait if wait is not None else 2 * 3**attempt
+        if attempt < 2 and delay <= 15:
+            await asyncio.sleep(delay)
+            continue
+        when = f" через {wait} с" if wait else " чуть позже"
+        raise ModelConfigurationError(f"Провайдер LLM ограничил частоту запросов (429). Повторите последнюю реплику{when}.")
+
+
 async def live_reply(messages, schemas, *, require_action=False, telemetry=None):
     key = os.getenv("OPENAI_API_KEY", "").strip()
     if not key:
@@ -158,9 +209,7 @@ async def live_reply(messages, schemas, *, require_action=False, telemetry=None)
             payload["tool_choice"] = "required"
         if telemetry is not None:
             telemetry["model"] = model
-        reply = await http.post(url + "/chat/completions", json=payload)
-        reply.raise_for_status()
-        data = reply.json()
+        data = await post_completion(http, url, payload, telemetry)
     if telemetry is not None:
         telemetry["model"] = data.get("model") or model
         usage = data.get("usage") or {}

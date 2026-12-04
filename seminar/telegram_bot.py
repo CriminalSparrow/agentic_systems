@@ -45,6 +45,8 @@ def reply(http, prompt, pending):
     if upstream["statusCode"] != 200:
         raise ValueError("agent unavailable")
     run = upstream["body"]
+    if run["status"] == "model_error":
+        return run["answer"], pending
     return run["answer"], run["run_id"] if run["status"] == "needs_input" else None
 
 
