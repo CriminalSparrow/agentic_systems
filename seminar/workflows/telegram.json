@@ -1,0 +1,67 @@
+{
+  "id": "agentSemTelegram",
+  "name": "Telegram · диалог с агентом",
+  "nodes": [
+    {
+      "id": "9552e315-679c-4f76-b813-21c51f31c299",
+      "name": "Реплика из Telegram",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "telegram-agent",
+        "responseMode": "lastNode",
+        "options": {}
+      },
+      "webhookId": "c2b7ad3d-5ad2-4af6-be0a-a34d1c7f2a08"
+    },
+    {
+      "id": "8caeac68-cbf5-427c-ad1c-6f91527ae784",
+      "name": "Выполнить граф",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        270,
+        0
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://agent:8000/runs",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ {prompt: $json.body.prompt, previous_run_id: $json.body.previous_run_id || null, mode: 'live'} }}",
+        "options": {
+          "timeout": 460000,
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          }
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Реплика из Telegram": {
+      "main": [
+        [
+          {
+            "node": "Выполнить граф",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "versionId": "7a0e222a-5a8e-446a-8262-448e934e14fb"
+}

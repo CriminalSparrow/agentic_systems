@@ -93,6 +93,20 @@ services:
       agent:
         condition: service_healthy
 
+  telegram:
+    profiles: ["telegram"]
+    build: .
+    command: ["python", "-u", "/app/telegram_bot.py"]
+    restart: unless-stopped
+    environment:
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_ALLOWED_USERNAME: ${TELEGRAM_ALLOWED_USERNAME:-}
+    volumes:
+      - ./telegram_bot.py:/app/telegram_bot.py:ro
+      - telegram_dialogue:/state
+    depends_on:
+      - n8n
+
   langfuse:
     image: langfuse/langfuse:3@sha256:314f4d79d6761299e4299dc646943f01bfabbc1daff286ab818245549aa5e9d6
     depends_on: *langfuse-depends
@@ -166,3 +180,4 @@ volumes:
   trace_blobs:
   archive:
   workflows:
+  telegram_dialogue:
