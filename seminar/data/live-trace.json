@@ -1,0 +1,84 @@
+{
+  "prompt": "Найди в учебном архиве новость по поисковому запросу GigaChat, затем открой найденную карточку по ID и сообщи ID и заголовок. Используй инструменты поиска и чтения.",
+  "model": "qwen3.6",
+  "run_id": "30ac65ba-3aa4-4ff1-bb6d-eaa80644f054",
+  "status": "completed",
+  "answer": "\n\nID: N109\n\nЗаголовок: Сбербанк представил новую ИИ-модель GigaChat 4",
+  "trace": [
+    {
+      "event": "model_call",
+      "round": 1,
+      "mode": "live"
+    },
+    {
+      "event": "tool_requested",
+      "tool": "search_news",
+      "arguments": {
+        "query": "GigaChat",
+        "limit": 3
+      },
+      "call_id": "chatcmpl-tool-88e99b4ab120b6d3"
+    },
+    {
+      "event": "tool_attempt",
+      "tool": "search_news",
+      "call_id": "chatcmpl-tool-88e99b4ab120b6d3",
+      "attempt": 1
+    },
+    {
+      "event": "tool_result",
+      "tool": "search_news",
+      "call_id": "chatcmpl-tool-88e99b4ab120b6d3",
+      "result": {
+        "items": [
+          {
+            "id": "N109",
+            "title": "Сбербанк представил новую ИИ-модель GigaChat 4",
+            "url": "https://www.ridus.ru/sber-predstavil-gigachat-4--novyj-uroven-avtonomii-ii-modeli-997786.html"
+          }
+        ]
+      }
+    },
+    {
+      "event": "model_call",
+      "round": 2,
+      "mode": "live"
+    },
+    {
+      "event": "tool_requested",
+      "tool": "get_news",
+      "arguments": {
+        "id": "N109"
+      },
+      "call_id": "chatcmpl-tool-83dea6a0a402f8bc"
+    },
+    {
+      "event": "tool_attempt",
+      "tool": "get_news",
+      "call_id": "chatcmpl-tool-83dea6a0a402f8bc",
+      "attempt": 1
+    },
+    {
+      "event": "tool_result",
+      "tool": "get_news",
+      "call_id": "chatcmpl-tool-83dea6a0a402f8bc",
+      "result": {
+        "item": {
+          "id": "N109",
+          "title": "Сбербанк представил новую ИИ-модель GigaChat 4",
+          "url": "https://www.ridus.ru/sber-predstavil-gigachat-4--novyj-uroven-avtonomii-ii-modeli-997786.html",
+          "summary": "Сбер продемонстрировал новую версию ИИ-модели GigaChat 4 во время конференции AI Journey. В результате обучения новая модель работает на 40% быстрее предыдущей версии GigaChat 3.5. GigaChat 4 способна самостоятельно составлять план, действовать и исправлять ошибки до получения результата. Модель может автономно работать в фоновом режиме несколько часов, не отвлекая пользователя. Она сохраняет концентрацию на долгих цепочках действий, разбивая задачи на этапы и подключаясь к внешним сервисам."
+        }
+      }
+    },
+    {
+      "event": "model_call",
+      "round": 3,
+      "mode": "live"
+    },
+    {
+      "event": "stop",
+      "status": "completed"
+    }
+  ]
+}

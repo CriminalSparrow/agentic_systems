@@ -1,0 +1,10 @@
+*
+!requirements.txt
+!requirements-notebook.txt
+!agent.py
+!service.py
+!Dockerfile
+!course_skills.py
+!skills/
+!skills/**
+!observability.py
