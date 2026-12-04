@@ -19,13 +19,13 @@ from mcp.shared.exceptions import McpError
 
 
 from .observability import TimedEvents
-from .course_skills import (PERIOD_TOOL, SKILL_NAMES, SkillHooks, SkillResult,
+from .course_skills import (SEARCH_TOOL, SKILL_NAMES, SkillHooks, SkillResult,
                            display_result, fixture_question, fixture_slots, fixture_summary, log_hook)
 
 
 Mode = Literal["live", "fixture"]
 Scenario = Literal["search", "direct", "invalid", "timeout", "persistent_timeout", "budget", "get", "wrong_window", "digest", "trends"]
-ALLOWED_TOOLS = {"search_news", "get_news"}
+ALLOWED_TOOLS = {SEARCH_TOOL, "get_news"}
 INSTRUCTION = (
     "Ты учебный ассистент. Отвечай по-русски. Выбирай действие по задаче пользователя. "
     "Для обзора новостей или сопоставления публикаций вызови подходящий навык через объявленную функцию. "
@@ -258,7 +258,7 @@ async def call_with_retry(client, name, args, trace, call_id, simulate, *, kind=
 async def run_agent(client, prompt, *, mode: Mode = "live", scenario: Scenario = "search",
                     max_steps=4, graph_factory=None, search_limit=5, skill=None, previous_slots=None, dialogue=(), skill_hooks=None):
     """Создаёт граф для одного запуска; max_steps ограничивает раунды инструментов."""
-    if mode not in ("live", "fixture") or not 0 <= max_steps <= 8 or not 1 <= search_limit <= 5:
+    if mode not in ("live", "fixture") or not 0 <= max_steps <= 8 or not 1 <= search_limit <= 12:
         raise ValueError("Проверьте режим, бюджет и предел выдачи.")
     run_id = uuid4().hex
     if skill is not None and skill not in SKILL_NAMES:
@@ -278,12 +278,12 @@ async def run_agent(client, prompt, *, mode: Mode = "live", scenario: Scenario =
     if skill:
         base_tools = {skill: base_tools[skill]}
     base_tools["ask_user"] = ASK_USER
-    period_tools = {k: v for k, v in archive.items() if k == PERIOD_TOOL}
+    skill_tools = {k: v for k, v in archive.items() if k == SEARCH_TOOL}
 
     async def model_node(state):
         """Получает решение модели или fixture, записывает предложенные вызовы и определяет, можно ли продолжить цикл."""
         active = state.get("skill")
-        schemas = period_tools if active else base_tools
+        schemas = skill_tools if active else base_tools
         round_index = 1 + sum(e["event"] == "model_call" for e in state["trace"])
         trace = TimedEvents(state["trace"])
         trace.append({"event": "model_call", "round": round_index, "mode": mode})
@@ -296,10 +296,10 @@ async def run_agent(client, prompt, *, mode: Mode = "live", scenario: Scenario =
                 answer = fixture_summary(active, state["period_result"]["items"])
                 msg = {"role": "assistant", "content": answer}
             elif active:
-                args = dict(state["slots"])
+                args = {"query": state["slots"]["topic"], "days": state["slots"]["days"]}
                 if scenario == "wrong_window":
                     args["days"] = 1 if args["days"] != 1 else 2
-                msg = fixture_call(PERIOD_TOOL, args, round_index)
+                msg = fixture_call(SEARCH_TOOL, args, round_index)
             elif skill or scenario in SKILL_NAMES:
                 # Воспроизводим решение модели для семинара без провайдера.
                 target = skill or scenario
@@ -378,7 +378,7 @@ async def run_agent(client, prompt, *, mode: Mode = "live", scenario: Scenario =
         trace, messages = TimedEvents(state["trace"]), list(state["messages"])
         observed = {}
         active = state.get("skill")
-        schemas = period_tools if active else base_tools
+        schemas = skill_tools if active else base_tools
         for call in messages[-1]["tool_calls"]:
             fun = call["function"]
             name, args, call_id = fun["name"], json.loads(fun["arguments"]), call["id"]
@@ -389,7 +389,9 @@ async def run_agent(client, prompt, *, mode: Mode = "live", scenario: Scenario =
                 problem = "Аргументы нарушают схему сервера."
             elif set(args) - set(schemas[name]["parameters"].get("properties", {})):
                 problem = "Переданы неизвестные аргументы."
-            elif name == "search_news" and args.get("limit", 3) > search_limit:
+            elif name == SEARCH_TOOL and args.get(
+                "limit", schemas[name]["parameters"]["properties"]["limit"]["default"]
+            ) > search_limit:
                 problem = f"Локальная политика ограничивает выдачу до {search_limit}."
             elif name == "ask_user" and args["skill"] not in schemas:
                 problem = "Уточнение относится к недоступному навыку."

@@ -51,21 +51,12 @@ def activate_skill(name, topic, days):
     return SkillResult(skill=name, slots={"topic": topic.strip(), "days": days}, instructions=instructions)
 
 
-class NewsHit(BaseModel):
-    """Краткая запись поисковой выдачи с ID, заголовком и ссылкой."""
+class NewsCard(BaseModel):
+    """Карточка новости, которую можно прочитать по ID или найти по теме."""
     id: str
     title: str
     url: str
-
-
-class NewsCard(NewsHit):
-    """Полная карточка одной новости, включая краткое содержание."""
     summary: str
-
-
-class SearchResult(BaseModel):
-    """Список совпадений, который search_news возвращает MCP-клиенту."""
-    items: list[NewsHit]
 
 
 class CardResult(BaseModel):
@@ -73,21 +64,21 @@ class CardResult(BaseModel):
     item: NewsCard | None
 
 
-class DatedCard(NewsCard):
-    """Карточка для анализа за период с датой, извлечённой из URL источника."""
-    published_on: date = Field(description="Календарная дата в пути ссылки издателя.")
+class SearchHit(NewsCard):
+    """Найденная карточка. Дата доступна, если она указана в URL источника."""
+    published_on: date | None = Field(description="Календарная дата в пути ссылки издателя.")
 
 
-class PeriodResult(BaseModel):
-    """Выдача за период с границами окна, размером архива и числом совпадений до ограничения."""
-    topic: str
-    days: int
-    as_of: date
-    date_from: date
+class SearchResult(BaseModel):
+    """Результат поиска с числом совпадений до ограничения выдачи и границами окна, если указан период."""
+    query: str
+    days: int | None
+    as_of: date | None
+    date_from: date | None
     archive_total: int
     archive_dated: int
     total: int = Field(description="Число совпадений за период до ограничения выдачи.")
-    items: list[DatedCard]
+    items: list[SearchHit]
 
 
 Topic = Annotated[str, Field(min_length=1, max_length=200, pattern=r"\S", description="Тема, названная пользователем.")]
@@ -117,21 +108,6 @@ async def archive_db():
 
 
 @mcp.tool()
-async def search_news(query: Annotated[str, Field(min_length=1, max_length=200)],
-                      limit: Annotated[int, Field(ge=1, le=5)] = 3) -> SearchResult:
-    """Найти новости по словам в заголовке или саммари. Возвращает ID, заголовки и ссылки."""
-    async with archive_db() as db:
-        cursor = await db.execute("""
-            SELECT id, title, url FROM news,
-                   plainto_tsquery('simple', %s) AS terms
-            WHERE to_tsvector('simple', title || ' ' || summary) @@ terms
-            ORDER BY ts_rank(to_tsvector('simple', title || ' ' || summary), terms) DESC, id
-            LIMIT %s
-        """, (query, limit))
-        return SearchResult(items=await cursor.fetchall())
-
-
-@mcp.tool()
 async def get_news(id: Annotated[str, Field(pattern=r"^N[0-9]{3}$")]) -> CardResult:
     """Прочитать карточку новости по ID из поиска. Отсутствующая запись возвращает item=null."""
     async with archive_db() as db:
@@ -140,18 +116,20 @@ async def get_news(id: Annotated[str, Field(pattern=r"^N[0-9]{3}$")]) -> CardRes
 
 
 @mcp.tool()
-async def search_news_period(
-    topic: Annotated[str, Field(min_length=1, max_length=200)],
-    days: Annotated[int, Field(ge=1, le=365)],
-) -> PeriodResult:
-    """Найти карточки по теме за N календарных дней, включая последний датированный день среза.
+async def search_news(
+    query: Topic,
+    limit: Annotated[int, Field(ge=1, le=12)] = 5,
+    days: Days | None = None,
+) -> SearchResult:
+    """Искать в заголовках и саммари по теме с учётом словоформ и синонимов ЦОД.
 
-    Дата взята из пути URL издателя. Карточки без такой даты исключены.
-    total учитывает все совпадения, items содержит до 12 наиболее релевантных.
+    Без days поиск охватывает весь архив, включая записи без даты. С days он охватывает
+    последние N календарных дней до последней даты среза включительно. total — число
+    совпадений до применения limit, items — наиболее релевантные карточки.
     """
     # PostgreSQL применяет русскую морфологию. Синонимы внутри фразы обозначаем одним словом.
     aliases = (r"\m(дата[-‑– ]?центр[а-яё]*|центр[а-яё]* (обработки )?данных|"
-               r"data[- ]?cent(er|re)s?|цод[а-яё]*)\M")
+               r"data[- ]?cent(er|re)s?|цод[а-яё]*|дц)\M")
     async with archive_db() as db:
         cursor = await db.execute("""
             WITH dated AS (
@@ -166,21 +144,22 @@ async def search_news_period(
             ), matches AS (
                 SELECT id, title, url, summary, published_on, ts_rank(document, query) AS relevance
                 FROM dated CROSS JOIN snapshot,
-                     plainto_tsquery('russian', regexp_replace(%(topic)s, %(aliases)s, 'цод', 'gi')) AS query,
+                     plainto_tsquery('russian', regexp_replace(%(query)s, %(aliases)s, 'цод', 'gi')) AS query,
                      LATERAL (SELECT
                          setweight(to_tsvector('russian', regexp_replace(title, %(aliases)s, 'цод', 'gi')), 'A') ||
                          to_tsvector('russian', regexp_replace(summary, %(aliases)s, 'цод', 'gi')) AS document
                      ) AS search
-                WHERE published_on BETWEEN as_of - (%(days)s::int - 1) AND as_of
-                  AND document @@ query
+                WHERE document @@ query
+                  AND (%(days)s::int IS NULL OR published_on BETWEEN as_of - (%(days)s::int - 1) AND as_of)
             )
             SELECT snapshot.*, (SELECT count(*) FROM matches) AS total,
                    ARRAY(SELECT to_jsonb(m) - 'relevance' FROM matches m
-                         ORDER BY relevance DESC, published_on DESC, id LIMIT 12) AS items
+                         ORDER BY relevance DESC, published_on DESC NULLS LAST, id LIMIT %(limit)s) AS items
             FROM snapshot
-        """, {"topic": topic, "aliases": aliases, "days": days})
+        """, {"query": query, "aliases": aliases, "days": days, "limit": limit})
         row = await cursor.fetchone()
-    return PeriodResult(topic=topic, days=days, date_from=row["as_of"] - timedelta(days=days - 1), **row)
+    date_from = row["as_of"] - timedelta(days=days - 1) if days and row["as_of"] else None
+    return SearchResult(query=query, days=days, date_from=date_from, **row)
 
 
 app = mcp.streamable_http_app()
