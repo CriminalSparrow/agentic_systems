@@ -1,0 +1,485 @@
+{
+  "name": "Агентный граф · готовый маршрут",
+  "nodes": [
+    {
+      "parameters": {
+        "formTitle": "Запуск агентного графа",
+        "formDescription": "В режиме live оставьте «По запросу», чтобы модель сама выбрала действие. Если указать навык явно, модель может вызвать его или задать уточняющий вопрос через ask_user. В режиме fixture решения модели заданы сценарием.",
+        "formFields": {
+          "values": [
+            {
+              "fieldLabel": "Запрос",
+              "fieldType": "textarea",
+              "placeholder": "Найди в архиве материал о GigaChat и назови его ID.",
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "Режим",
+              "fieldType": "dropdown",
+              "fieldOptions": {
+                "values": [
+                  {
+                    "option": "fixture"
+                  },
+                  {
+                    "option": "live"
+                  }
+                ]
+              },
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "Навык",
+              "fieldType": "dropdown",
+              "fieldOptions": {
+                "values": [
+                  {
+                    "option": "По запросу"
+                  },
+                  {
+                    "option": "Личный дайджест"
+                  },
+                  {
+                    "option": "Анализ трендов"
+                  }
+                ]
+              },
+              "defaultValue": "По запросу"
+            },
+            {
+              "fieldLabel": "Сценарий fixture",
+              "fieldType": "dropdown",
+              "fieldOptions": {
+                "values": [
+                  {
+                    "option": "search"
+                  },
+                  {
+                    "option": "digest"
+                  },
+                  {
+                    "option": "trends"
+                  },
+                  {
+                    "option": "direct"
+                  },
+                  {
+                    "option": "get"
+                  },
+                  {
+                    "option": "invalid"
+                  },
+                  {
+                    "option": "timeout"
+                  },
+                  {
+                    "option": "persistent_timeout"
+                  },
+                  {
+                    "option": "budget"
+                  }
+                ]
+              },
+              "requiredField": false,
+              "defaultValue": "search"
+            }
+          ]
+        },
+        "responseMode": "lastNode",
+        "options": {
+          "buttonLabel": "Запустить граф",
+          "path": "archive-agent"
+        }
+      },
+      "id": "2a180f28-d553-5ade-9846-1cd1c4f6e5cc",
+      "name": "Запрос",
+      "type": "n8n-nodes-base.formTrigger",
+      "typeVersion": 2.2,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "acd5f780-df2d-5760-9490-e2f7c79e1b76"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://agent:8000/runs",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ $json['Ответ'] !== undefined ? { prompt: $json['Ответ'], previous_run_id: $('Нужно уточнение?').item.json.run_id } : { prompt: $json['Запрос'], mode: $json['Режим'], skill: ({ 'Личный дайджест':'digest', 'Анализ трендов':'trends' })[$json['Навык']], scenario: $json['Режим'] === 'live' ? 'search' : ($json['Сценарий fixture'] || 'search'), max_steps: 4 } }}",
+        "options": {
+          "timeout": 180000
+        }
+      },
+      "id": "084dc173-8e53-5080-ae46-0f8489a65cbf",
+      "name": "Выполнить граф",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        235,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "4ab8a4cc-5f26-5597-9102-4afe20251860",
+              "leftValue": "={{ $json.status }}",
+              "rightValue": "needs_input",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "93815fd2-dea2-58c4-bcad-ccefbe4ac736",
+      "name": "Нужно уточнение?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        470,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "page",
+        "formFields": {
+          "values": [
+            {
+              "fieldLabel": "Ответ",
+              "fieldType": "textarea",
+              "requiredField": true
+            }
+          ]
+        },
+        "options": {
+          "formTitle": "Вопрос агента",
+          "formDescription": "={{ String($json.answer).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('\\n','<br>') }}",
+          "buttonLabel": "Продолжить"
+        }
+      },
+      "id": "bdf94806-409a-5a55-a0d4-22fb543fc24f",
+      "name": "Уточнение",
+      "type": "n8n-nodes-base.form",
+      "typeVersion": 1,
+      "position": [
+        470,
+        -215
+      ],
+      "webhookId": "c15ce637-a009-5906-aa8d-b878a86cbd0a"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "f5836be9-a900-5cd0-a28d-3b5a66e48d75",
+              "leftValue": "={{ $json.status }}",
+              "rightValue": "completed",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "0c50f1c0-2de1-5a5f-9b56-802a5b9d4354",
+      "name": "Граф завершён?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        705,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "page",
+        "formFields": {
+          "values": [
+            {
+              "fieldLabel": "Решение",
+              "fieldType": "dropdown",
+              "fieldOptions": {
+                "values": [
+                  {
+                    "option": "Отклонить"
+                  },
+                  {
+                    "option": "Одобрить"
+                  }
+                ]
+              },
+              "requiredField": true
+            }
+          ]
+        },
+        "options": {
+          "formTitle": "Проверка результата",
+          "formDescription": "={{ 'Запуск ' + $json.run_id + '<br><br>' + String($json.answer).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('\\n','<br>') }}",
+          "buttonLabel": "Подтвердить решение"
+        }
+      },
+      "id": "ed25e62a-e422-53f9-bb6f-6b1cc8a0f260",
+      "name": "Согласование",
+      "type": "n8n-nodes-base.form",
+      "typeVersion": 1,
+      "position": [
+        950,
+        -100
+      ],
+      "webhookId": "6fac4b54-7b09-58b9-a16a-7452fd3a321c"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "044c44dd-3756-5603-9fb6-1b9540acc374",
+              "leftValue": "={{ $json['Решение'] }}",
+              "rightValue": "Одобрить",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "43174246-178f-533f-ab0f-73aabe18909c",
+      "name": "Есть одобрение?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1185,
+        -100
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "sendMessage",
+        "chatId": "",
+        "text": "={{ $('Граф завершён?').item.json.answer }}",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "id": "8a701fb7-4344-5ff4-bd9a-6fd1c6e9edda",
+      "name": "Отправить в тестовый Telegram",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1420,
+        -200
+      ],
+      "disabled": true,
+      "notesInFlow": false,
+      "notes": "Для демонстрации настройте Telegram credential и Chat ID тестового чата, затем включите узел. На вход поступает только одобренный запуск."
+    },
+    {
+      "parameters": {
+        "operation": "completion",
+        "respondWith": "text",
+        "completionTitle": "Результат согласован",
+        "completionMessage": "={{ 'Запуск ' + $('Граф завершён?').item.json.run_id }}",
+        "options": {}
+      },
+      "id": "bae9408e-411d-515d-8411-0ed787e44f50",
+      "name": "Одобрено",
+      "type": "n8n-nodes-base.form",
+      "typeVersion": 1,
+      "position": [
+        1655,
+        -200
+      ],
+      "webhookId": "609891f3-f8d0-5eb7-8a2f-728809f23299"
+    },
+    {
+      "parameters": {
+        "operation": "completion",
+        "respondWith": "text",
+        "completionTitle": "Отправка отклонена",
+        "completionMessage": "={{ 'Запуск ' + $('Граф завершён?').item.json.run_id }}",
+        "options": {}
+      },
+      "id": "a7a9ab6b-17a0-53dd-883e-6159ddf36c09",
+      "name": "Отклонено",
+      "type": "n8n-nodes-base.form",
+      "typeVersion": 1,
+      "position": [
+        1420,
+        40
+      ],
+      "webhookId": "fb87457a-9bcf-5506-a793-e102fd89f388"
+    },
+    {
+      "parameters": {
+        "operation": "completion",
+        "respondWith": "text",
+        "completionTitle": "Граф остановлен",
+        "completionMessage": "={{ 'Запуск ' + $json.run_id + ' · ' + $json.status + '<br>' + String($json.answer).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('\\n','<br>') }}",
+        "options": {}
+      },
+      "id": "7f5aac2b-74b9-5284-9098-557fc889f557",
+      "name": "Статус графа",
+      "type": "n8n-nodes-base.form",
+      "typeVersion": 1,
+      "position": [
+        950,
+        150
+      ],
+      "webhookId": "ddc5ab96-6c08-5111-9100-932634db1ce2"
+    }
+  ],
+  "connections": {
+    "Запрос": {
+      "main": [
+        [
+          {
+            "node": "Выполнить граф",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Выполнить граф": {
+      "main": [
+        [
+          {
+            "node": "Нужно уточнение?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Граф завершён?": {
+      "main": [
+        [
+          {
+            "node": "Согласование",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Статус графа",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Согласование": {
+      "main": [
+        [
+          {
+            "node": "Есть одобрение?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Есть одобрение?": {
+      "main": [
+        [
+          {
+            "node": "Отправить в тестовый Telegram",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Отклонено",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Отправить в тестовый Telegram": {
+      "main": [
+        [
+          {
+            "node": "Одобрено",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Нужно уточнение?": {
+      "main": [
+        [
+          {
+            "node": "Уточнение",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Граф завершён?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Уточнение": {
+      "main": [
+        [
+          {
+            "node": "Выполнить граф",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "id": "agentSemSolution",
+  "versionId": "606c92e7-b488-4037-9a9e-2c8910f03ac1",
+  "pinData": {},
+  "tags": []
+}

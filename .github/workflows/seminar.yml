@@ -1,0 +1,54 @@
+name: Seminar
+on: [pull_request, workflow_dispatch]
+permissions:
+  contents: read
+
+jobs:
+  seminar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: seminar
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start the classroom stack
+        run: |
+          cp .env.example .env
+          docker compose up -d --build --wait --wait-timeout 420
+      - name: Execute every notebook cell without a provider key
+        run: |
+          docker compose cp seminar.ipynb agent:/app/seminar.ipynb
+          docker compose exec -T -e COURSE_API_URL=http://127.0.0.1:8000 agent python - <<'PY'
+          import nbformat
+          from nbclient import NotebookClient
+
+          notebook = nbformat.read("seminar.ipynb", as_version=4)
+          NotebookClient(notebook, kernel_name="python3", timeout=120).execute()
+          PY
+      - name: Verify that Langfuse stored a trace
+        run: |
+          docker compose exec -T agent python - <<'PY'
+          import os
+          import time
+          import httpx
+
+          result = httpx.post("http://127.0.0.1:8000/runs", timeout=30, json={
+              "mode": "fixture", "scenario": "direct", "prompt": "Что такое MCP?"
+          }).raise_for_status().json()
+          assert result["status"] == "completed"
+          assert result["langfuse_status"] == "accepted"
+          url = f'{os.environ["LANGFUSE_HOST"]}/api/public/traces/{result["run_id"]}'
+          auth = (os.environ["LANGFUSE_PUBLIC_KEY"], os.environ["LANGFUSE_SECRET_KEY"])
+          for attempt in range(30):
+              trace = httpx.get(url, auth=auth)
+              if trace.is_success and trace.json().get("observations"):
+                  assert trace.json()["sessionId"] == result["session_id"]
+                  break
+              time.sleep(2)
+          else:
+              raise RuntimeError("Trace did not appear in Langfuse")
+          PY
+      - name: Show container state on failure
+        if: failure()
+        run: docker compose ps -a

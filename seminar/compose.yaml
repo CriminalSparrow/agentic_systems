@@ -1,0 +1,168 @@
+name: agentic-systems-seminar
+# The fixed credentials belong to this loopback-only teaching environment.
+x-langfuse-env: &langfuse-env
+  DATABASE_URL: postgresql://seminar:local-seminar@postgres:5432/postgres
+  NEXTAUTH_URL: http://localhost:${COURSE_LANGFUSE_PORT:-13000}
+  SALT: course-local-langfuse-salt-2026
+  ENCRYPTION_KEY: 98e901fbc8aefb133b5b6f723344556698e901fbc8aefb133b5b6f7233445566
+  TELEMETRY_ENABLED: "false"
+  CLICKHOUSE_MIGRATION_URL: clickhouse://clickhouse:9000
+  CLICKHOUSE_URL: http://clickhouse:8123
+  CLICKHOUSE_USER: langfuse
+  CLICKHOUSE_PASSWORD: local-clickhouse
+  CLICKHOUSE_CLUSTER_ENABLED: "false"
+  REDIS_HOST: redis
+  REDIS_PORT: "6379"
+  REDIS_AUTH: local-redis
+  LANGFUSE_S3_EVENT_UPLOAD_BUCKET: langfuse
+  LANGFUSE_S3_EVENT_UPLOAD_REGION: us-east-1
+  LANGFUSE_S3_EVENT_UPLOAD_ACCESS_KEY_ID: course-s3
+  LANGFUSE_S3_EVENT_UPLOAD_SECRET_ACCESS_KEY: local-s3-password
+  LANGFUSE_S3_EVENT_UPLOAD_ENDPOINT: http://s3:9000
+  LANGFUSE_S3_EVENT_UPLOAD_FORCE_PATH_STYLE: "true"
+  LANGFUSE_INGESTION_QUEUE_DELAY_MS: "1000"
+
+x-langfuse-depends: &langfuse-depends
+  postgres:
+    condition: service_healthy
+  redis:
+    condition: service_healthy
+  clickhouse:
+    condition: service_healthy
+  s3:
+    condition: service_healthy
+
+services:
+  postgres:
+    image: postgres:17-alpine@sha256:18cfe3ef5e6815560c98237d6216d1e5119702fb0f3894c8785dd58b8bbe5d73
+    environment:
+      POSTGRES_DB: seminar
+      POSTGRES_USER: seminar
+      POSTGRES_PASSWORD: local-seminar
+    volumes:
+      - archive:/var/lib/postgresql/data
+      - ./data/init.sql:/docker-entrypoint-initdb.d/01-news.sql:ro
+      - ./data/news.csv:/seed/news.csv:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U seminar -d seminar"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+
+  agent:
+    build: .
+    environment:
+      DATABASE_URL: postgresql://archive_reader:local-reader@postgres:5432/seminar
+      OPENAI_BASE_URL: ${OPENAI_BASE_URL:-https://api.openai.com/v1}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_MODEL: ${OPENAI_MODEL:-}
+      LANGFUSE_HOST: http://langfuse:3000
+      LANGFUSE_BASE_URL: http://langfuse:3000
+      LANGFUSE_PUBLIC_URL: http://localhost:${COURSE_LANGFUSE_PORT:-13000}
+      LANGFUSE_PROJECT_ID: agent-systems
+      LANGFUSE_PUBLIC_KEY: pk-lf-course-local
+      LANGFUSE_SECRET_KEY: sk-lf-course-local
+    ports:
+      - "127.0.0.1:${COURSE_API_PORT:-18765}:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      langfuse:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=3)"]
+      interval: 5s
+      timeout: 4s
+      retries: 20
+
+  n8n:
+    image: n8nio/n8n:3.4.2
+    ports:
+      - "127.0.0.1:${COURSE_N8N_PORT:-15678}:5678"
+    environment:
+      N8N_EDITOR_BASE_URL: http://localhost:${COURSE_N8N_PORT:-15678}
+      WEBHOOK_URL: http://localhost:${COURSE_N8N_PORT:-15678}/
+      N8N_DIAGNOSTICS_ENABLED: "false"
+      N8N_VERSION_NOTIFICATIONS_ENABLED: "false"
+      N8N_TEMPLATES_ENABLED: "false"
+      N8N_SECURE_COOKIE: "false"
+    volumes:
+      - workflows:/home/node/.n8n
+      - ./workflows:/course/workflows:ro
+    depends_on:
+      agent:
+        condition: service_healthy
+
+  langfuse:
+    image: langfuse/langfuse:3@sha256:314f4d79d6761299e4299dc646943f01bfabbc1daff286ab818245549aa5e9d6
+    depends_on: *langfuse-depends
+    ports:
+      - "127.0.0.1:${COURSE_LANGFUSE_PORT:-13000}:3000"
+    environment:
+      <<: *langfuse-env
+      NEXTAUTH_SECRET: course-local-nextauth-secret-0123456789
+      LANGFUSE_INIT_ORG_ID: agent-course
+      LANGFUSE_INIT_ORG_NAME: ML Seminar
+      LANGFUSE_INIT_PROJECT_ID: agent-systems
+      LANGFUSE_INIT_PROJECT_NAME: News Agent
+      LANGFUSE_INIT_PROJECT_PUBLIC_KEY: pk-lf-course-local
+      LANGFUSE_INIT_PROJECT_SECRET_KEY: sk-lf-course-local
+      LANGFUSE_INIT_USER_NAME: Student
+      LANGFUSE_INIT_USER_EMAIL: student@localhost.test
+      LANGFUSE_INIT_USER_PASSWORD: LocalSeminar2026!
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://langfuse:3000/api/public/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 5s
+      timeout: 4s
+      start_period: 3m
+      retries: 20
+
+  langfuse-worker:
+    image: langfuse/langfuse-worker:3@sha256:02c87eda9a9c6be5b3bf9a78041db86f06bad568d9dd434be3b3c1159f8d0579
+    depends_on: *langfuse-depends
+    environment: *langfuse-env
+
+  clickhouse:
+    image: clickhouse/clickhouse-server:25.8-alpine@sha256:87e0a5b72f5465b18eacca7c76850e7ff551c9795c50e451f5646299e5e24146
+    environment:
+      CLICKHOUSE_USER: langfuse
+      CLICKHOUSE_PASSWORD: local-clickhouse
+    volumes:
+      - trace_data:/var/lib/clickhouse
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8123/ping"]
+      interval: 5s
+      timeout: 4s
+      retries: 30
+
+  redis:
+    image: redis:7-alpine@sha256:858f009f9709ce576febc734aa78b8f6d624b82571f9ddb6bda4377c833b3499
+    command: ["redis-server", "--requirepass", "local-redis", "--maxmemory-policy", "noeviction"]
+    volumes:
+      - trace_queue:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "-a", "local-redis", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+
+  s3:
+    image: chrislusf/seaweedfs@sha256:01e431db4f26c46be5c9a038e52931e7a067066b4d1fa3cbf08f720481f8466d
+    command: ["mini", "-dir=/data", "-s3.port=9000", "-bucket=langfuse", "-master.telemetry=false"]
+    environment:
+      AWS_ACCESS_KEY_ID: course-s3
+      AWS_SECRET_ACCESS_KEY: local-s3-password
+    volumes:
+      - trace_blobs:/data
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO /dev/null http://127.0.0.1:8888/buckets/langfuse/"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+
+volumes:
+  trace_data:
+  trace_queue:
+  trace_blobs:
+  archive:
+  workflows:
